@@ -92,3 +92,41 @@ it('handles tracking number from request', function () {
 
     expect($response->getTrackingNumber())->toBe('CUSTOM-TRACK');
 });
+
+it('explains a bare error code with the text Sürat puts in Barcode', function () {
+    $response = new CreateShipmentResponse(createMockRequest(), (object) [
+        'GonderiyiKargoyaGonderYeniSiparisBarkodOlusturResult' => (object) [
+            'isError' => true,
+            'Message' => '050',
+            'Barcode' => 'Tanımlı Barkod Yetkisi Bulunamadı',
+        ],
+    ]);
+
+    expect($response->isSuccessful())->toBeFalse()
+        ->and($response->getMessage())->toBe('Tanımlı Barkod Yetkisi Bulunamadı (050)')
+        ->and($response->getCode())->toBe('050')
+        ->and($response->getBarcode())->toBeNull();
+});
+
+it('reads the barcode out of a thermal label and hands the label over as EPL', function () {
+    $label = "I8,A,001\n\nq831\nN\n\nA380,715,2,4,1,1,N,,\"T.NO:\"\nA300,715,2,1,2,2,N,\"22417678179116\"\n"
+        . "b590,19,D,h9,\"01300777090-S102-4983\"\nB727,610,2,1,5,15,145,N,\"01300777090\"\nP1";
+
+    $request = createMockRequest();
+    $request->setTrackingNumber('fe953eabc006');
+
+    $response = new CreateShipmentResponse($request, (object) [
+        'GonderiyiKargoyaGonderYeniSiparisBarkodOlusturResult' => (object) [
+            'isError' => false,
+            'Message' => '015',
+            'Barcode' => $label,
+        ],
+    ]);
+
+    expect($response->isSuccessful())->toBeTrue()
+        ->and($response->getBarcode())->toBe('01300777090')
+        ->and($response->getTrackingNumber())->toBe('fe953eabc006')
+        ->and($response->getLabel()?->format)->toBe(\Omniship\Common\Enum\LabelFormat::EPL)
+        ->and($response->getLabel()?->content)->toBe($label)
+        ->and($response->getLabel()?->barcode)->toBe('01300777090');
+});
