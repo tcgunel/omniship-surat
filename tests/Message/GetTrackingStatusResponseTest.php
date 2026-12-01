@@ -127,3 +127,22 @@ it('returns raw data', function () {
 
     expect($response->getData())->toBe($data);
 });
+
+it('reads a not-yet-scanned JSON answer as not found, never as an event', function () {
+    $response = new GetTrackingStatusResponse(createMockRequest(), (object) [
+        'KargoTakipHareketDetayliV2Result' => '{"IsError":true,"errorMessage":"Kayıt bulunamadı.","Gonderiler":[]}',
+    ]);
+
+    expect($response->isSuccessful())->toBeFalse()
+        ->and($response->getMessage())->toBeNull()
+        ->and($response->getTrackingInfo()->events)->toBe([]);
+});
+
+it('passes on another JSON error', function () {
+    $response = new GetTrackingStatusResponse(createMockRequest(), (object) [
+        'KargoTakipHareketDetayliV2Result' => '{"IsError":true,"errorMessage":"Şifre hatalı.","Gonderiler":[]}',
+    ]);
+
+    expect($response->isSuccessful())->toBeFalse()
+        ->and($response->getMessage())->toBe('Şifre hatalı.');
+});

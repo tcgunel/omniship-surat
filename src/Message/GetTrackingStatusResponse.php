@@ -36,12 +36,51 @@ class GetTrackingStatusResponse extends AbstractResponse implements TrackingResp
     {
         $result = $this->getResultString();
 
-        return $result !== null && $result !== '';
+        if ($result === null || $result === '') {
+            return false;
+        }
+
+        $json = $this->jsonResult();
+
+        return $json === null || empty($json['IsError']);
     }
 
+    /**
+     * The service answers in JSON ({"IsError", "errorMessage", "Gonderiler"}).
+     * "Kayıt bulunamadı." is no error but a shipment not scanned in yet: no
+     * message, as for the other carriers' "not found".
+     */
     public function getMessage(): ?string
     {
-        return $this->getResultString();
+        $json = $this->jsonResult();
+
+        if ($json === null) {
+            return $this->getResultString();
+        }
+
+        $message = trim((string) ($json['errorMessage'] ?? ''));
+
+        if ($message === '' || str_contains(mb_strtolower($message), 'bulunamad')) {
+            return null;
+        }
+
+        return $message;
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    private function jsonResult(): ?array
+    {
+        $result = trim((string) $this->getResultString());
+
+        if ($result === '' || $result[0] !== '{') {
+            return null;
+        }
+
+        $decoded = json_decode($result, true);
+
+        return is_array($decoded) ? $decoded : null;
     }
 
     public function getCode(): ?string
@@ -59,6 +98,15 @@ class GetTrackingStatusResponse extends AbstractResponse implements TrackingResp
         $request = $this->getRequest();
         if (method_exists($request, 'getTrackingNumber')) {
             $trackingNumber = $request->getTrackingNumber() ?? '';
+        }
+
+        if ($this->jsonResult() !== null) {
+            $events = $this->jsonEvents($this->jsonResult());
+            $result = null;
+
+            if ($events !== []) {
+                $status = end($events)->status;
+            }
         }
 
         if ($result !== null && $result !== '') {
@@ -107,6 +155,60 @@ class GetTrackingStatusResponse extends AbstractResponse implements TrackingResp
             events: $events,
             carrier: 'Sürat Kargo',
         );
+    }
+
+    /**
+     * Movements out of the JSON answer. Its success shape is not documented:
+     * every object under Gonderiler (and their Hareketler) that carries a
+     * description becomes an event; anything else is left out rather than
+     * shown raw.
+     *
+     * @param  array<string, mixed>  $json
+     * @return list<TrackingEvent>
+     */
+    private function jsonEvents(array $json): array
+    {
+        $events = [];
+        $rows = [];
+
+        foreach ((array) ($json['Gonderiler'] ?? []) as $shipment) {
+            if (!is_array($shipment)) {
+                continue;
+            }
+
+            $movements = $shipment['Hareketler'] ?? $shipment['KargoHareketleri'] ?? null;
+            array_push($rows, ...(is_array($movements) ? array_values(array_filter($movements, 'is_array')) : [$shipment]));
+        }
+
+        foreach ($rows as $row) {
+            $description = trim((string) ($row['HareketAciklama'] ?? $row['Aciklama'] ?? $row['IslemAdi'] ?? $row['Durum'] ?? $row['KargoDurumu'] ?? ''));
+
+            if ($description === '') {
+                continue;
+            }
+
+            $dateStr = trim((string) ($row['IslemTarihi'] ?? $row['HareketTarihi'] ?? $row['Tarih'] ?? ''));
+            $occurredAt = new \DateTimeImmutable();
+
+            if ($dateStr !== '') {
+                try {
+                    $occurredAt = new \DateTimeImmutable($dateStr);
+                } catch (\Exception) {
+                    // Keep default
+                }
+            }
+
+            $location = trim((string) ($row['Birim'] ?? $row['Sube'] ?? $row['IslemYeri'] ?? '')) ?: null;
+
+            $events[] = new TrackingEvent(
+                status: self::mapStatus($description),
+                description: $description,
+                occurredAt: $occurredAt,
+                location: $location,
+            );
+        }
+
+        return $events;
     }
 
     public static function mapStatus(string $statusText): ShipmentStatus
