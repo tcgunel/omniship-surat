@@ -50,7 +50,7 @@ it('builds correct SOAP data', function () {
         ->and($gonderi['Email'])->toBe('mehmet@example.com')
         ->and($gonderi['ReferansNo'])->toBe('REF-001')
         ->and($gonderi['BirimDesi'])->toBe('3')
-        ->and($gonderi['BirimKg'])->toBe('2.5')
+        ->and($gonderi['BirimKg'])->toBe('3')
         ->and($gonderi['Adet'])->toBe(1);
 });
 
@@ -78,7 +78,7 @@ it('calculates totals from multiple packages', function () {
     $gonderi = $data['Gonderi'];
 
     expect($gonderi['BirimDesi'])->toBe('6')
-        ->and($gonderi['BirimKg'])->toBe('4.5')
+        ->and($gonderi['BirimKg'])->toBe('5')
         ->and($gonderi['Adet'])->toBe(3);
 });
 
@@ -120,7 +120,17 @@ it('has no COD when not set', function () {
     $gonderi = $data['Gonderi'];
 
     expect($gonderi['KapidanOdemeTahsilatTipi'])->toBe(0)
-        ->and($gonderi['KapidanOdemeTutari'])->toBe('');
+        ->and($gonderi['KapidanOdemeTutari'])->toBe('0');
+});
+
+it('never sends an empty number, which the service refuses as a format error', function () {
+    $this->request->setPackages([new Package(weight: 0, desi: 1)]);
+
+    $gonderi = $this->request->getData()['Gonderi'];
+
+    expect($gonderi['BirimDesi'])->toBe('1')
+        ->and($gonderi['BirimKg'])->toBe('1')
+        ->and($gonderi['KapidanOdemeTutari'])->toBe('0');
 });
 
 it('sets custom tracking number', function () {

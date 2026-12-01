@@ -109,8 +109,15 @@ class CreateShipmentRequest extends AbstractSoapRequest
             default => 1,
         };
 
+        // The service parses these as numbers on a .NET server: an empty
+        // string fails the whole call with "Input string was not in a correct
+        // format.". Whole numbers also sidestep the server's decimal
+        // separator; carriers bill desi and kg rounded up anyway.
+        $desi = $totalDesi > 0 ? (int) ceil($totalDesi) : 1;
+        $kg = $totalKg > 0 ? (int) ceil($totalKg) : $desi;
+
         $codType = 0;
-        $codAmount = '';
+        $codAmount = '0';
 
         if ($this->getCashOnDelivery() && $this->getCodAmount() !== null) {
             $codType = 1;
@@ -135,8 +142,8 @@ class CreateShipmentRequest extends AbstractSoapRequest
             'ReferansNo' => $this->getReferenceNumber() ?? '',
             'OzelKargoTakipNo' => $this->getTrackingNumber() ?? '',
             'Adet' => $totalCount,
-            'BirimDesi' => $totalDesi > 0 ? (string) $totalDesi : '',
-            'BirimKg' => $totalKg > 0 ? (string) $totalKg : '',
+            'BirimDesi' => (string) $desi,
+            'BirimKg' => (string) $kg,
             'KargoIcerigi' => $this->getCargoContent() ?? '',
             'KapidanOdemeTahsilatTipi' => $codType,
             'KapidanOdemeTutari' => $codAmount,
