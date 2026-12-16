@@ -76,6 +76,13 @@ $response = $carrier->createShipment([
 ])->send();
 ```
 
+### Own Barcode (no carrier barcode)
+
+Pass `'carrierBarcode' => false` to only register the shipment
+(`GonderiyiKargoyaGonderYeni`). Sürat returns no barcode: print the
+`trackingNumber` (OzelKargoTakipNo) as a barcode yourself, the branch scans it
+and raises the waybill. Desi and kg that were not given are sent as `0`.
+
 ### Track Shipment
 
 ```php

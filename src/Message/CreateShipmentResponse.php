@@ -179,6 +179,14 @@ class CreateShipmentResponse extends AbstractResponse implements ShipmentRespons
             return is_object($result) ? $result : null;
         }
 
+        // Registered without a carrier barcode: the answer is a plain string,
+        // "Tamam" or the reason it was refused.
+        if (isset($data->GonderiyiKargoyaGonderYeniResult)) {
+            $text = trim((string) $data->GonderiyiKargoyaGonderYeniResult);
+
+            return (object) ['isError' => strcasecmp($text, 'Tamam') !== 0, 'Message' => $text];
+        }
+
         // Flat response (isError directly on data)
         if (isset($data->isError)) {
             return $data;

@@ -14,7 +14,25 @@ class CreateShipmentRequest extends AbstractSoapRequest
 {
     protected function getSoapMethod(): string
     {
-        return 'GonderiyiKargoyaGonderYeniSiparisBarkodOlustur';
+        return $this->getCarrierBarcode()
+            ? 'GonderiyiKargoyaGonderYeniSiparisBarkodOlustur'
+            : 'GonderiyiKargoyaGonderYeni';
+    }
+
+    /**
+     * Whether Sürat issues the barcode (the default; the account needs its
+     * "barkod yetkisi", error 050 otherwise). When false the shipment is only
+     * registered: the shop prints OzelKargoTakipNo as its own barcode and the
+     * branch raises the waybill after scanning it.
+     */
+    public function getCarrierBarcode(): bool
+    {
+        return (bool) ($this->getParameter('carrierBarcode') ?? true);
+    }
+
+    public function setCarrierBarcode(bool $value): static
+    {
+        return $this->setParameter('carrierBarcode', $value);
     }
 
     public function getReferenceNumber(): ?string
@@ -115,6 +133,13 @@ class CreateShipmentRequest extends AbstractSoapRequest
         // separator; carriers bill desi and kg rounded up anyway.
         $desi = $totalDesi > 0 ? (int) ceil($totalDesi) : 1;
         $kg = $totalKg > 0 ? (int) ceil($totalKg) : $desi;
+
+        // Without a carrier barcode the branch measures the parcel, so what
+        // the shop did not declare goes as 0 instead of an invented 1.
+        if (!$this->getCarrierBarcode()) {
+            $desi = (int) ceil($totalDesi);
+            $kg = (int) ceil($totalKg);
+        }
 
         $codType = 0;
         $codAmount = '0';

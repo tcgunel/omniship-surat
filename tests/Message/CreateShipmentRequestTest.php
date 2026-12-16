@@ -204,3 +204,46 @@ it('sends and returns CreateShipmentResponse', function () {
         ->and($response->getBarcode())->toBe('12345678901234')
         ->and($response->getTrackingNumber())->toBe('CUSTOM-001');
 });
+
+it('registers without a carrier barcode and leaves the measures to the branch', function (string $answer, bool $successful) {
+    $soapClient = new class (null, ['uri' => 'http://tempuri.org/', 'location' => 'http://localhost'], $answer) extends \SoapClient {
+        public string $called = '';
+
+        public function __construct(?string $wsdl, array $options, private readonly string $answer)
+        {
+            parent::__construct($wsdl, $options);
+        }
+
+        public function __soapCall(string $name, array $args, ?array $options = null, $inputHeaders = null, &$outputHeaders = null): mixed
+        {
+            $this->called = $name;
+
+            return (object) ['GonderiyiKargoyaGonderYeniResult' => $this->answer];
+        }
+    };
+
+    $request = new CreateShipmentRequest($soapClient);
+    $request->initialize([
+        'kullaniciAdi' => 'TESTUSER',
+        'sifre' => 'TESTPASS',
+        'carrierBarcode' => false,
+        'trackingNumber' => 'CUSTOM-001',
+        'shipTo' => new Address(name: 'Test', street1: 'Address', city: 'Istanbul', phone: '05551234567'),
+        'packages' => [new Package(weight: 0)],
+    ]);
+
+    $gonderi = $request->getData()['Gonderi'];
+    $response = $request->send();
+
+    expect($gonderi['BirimDesi'])->toBe('0')
+        ->and($gonderi['BirimKg'])->toBe('0')
+        ->and($soapClient->called)->toBe('GonderiyiKargoyaGonderYeni')
+        ->and($response->isSuccessful())->toBe($successful)
+        ->and($response->getMessage())->toBe($answer)
+        ->and($response->getBarcode())->toBeNull()
+        ->and($response->getLabel())->toBeNull()
+        ->and($response->getTrackingNumber())->toBe('CUSTOM-001');
+})->with([
+    'accepted' => ['Tamam', true],
+    'refused' => ['Kullanıcı adı veya şifre hatalı.', false],
+]);
