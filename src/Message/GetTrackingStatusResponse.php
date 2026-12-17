@@ -6,81 +6,69 @@ namespace Omniship\Surat\Message;
 
 use Omniship\Common\Enum\ShipmentStatus;
 use Omniship\Common\Message\AbstractResponse;
+use Omniship\Common\Message\RequestInterface;
 use Omniship\Common\Message\TrackingResponse;
 use Omniship\Common\TrackingEvent;
 use Omniship\Common\TrackingInfo;
 
+/**
+ * WebSiparisKodu's answer: a DataSet holding the parcel's row, or a row with
+ * only a "Mesaj" when there is no parcel.
+ */
 class GetTrackingStatusResponse extends AbstractResponse implements TrackingResponse
 {
     /**
-     * Turkish tracking status keywords to ShipmentStatus mapping.
+     * "Durum" values seen on real parcels. Matched whole: "Teslimat Hazırlık"
+     * and "Teslim Edilmedi" must never read as delivered.
      *
      * @var array<string, ShipmentStatus>
      */
     private const STATUS_MAP = [
-        'Kargo Kabul' => ShipmentStatus::PICKED_UP,
-        'Kabul' => ShipmentStatus::PICKED_UP,
         'Aktarma Merkezinde' => ShipmentStatus::IN_TRANSIT,
-        'Aktarma' => ShipmentStatus::IN_TRANSIT,
-        'Transfer' => ShipmentStatus::IN_TRANSIT,
-        'Dagitima Verildi' => ShipmentStatus::OUT_FOR_DELIVERY,
-        'Dagitimda' => ShipmentStatus::OUT_FOR_DELIVERY,
+        'Alici Subede' => ShipmentStatus::IN_TRANSIT,
         'Teslim Edildi' => ShipmentStatus::DELIVERED,
-        'Teslim' => ShipmentStatus::DELIVERED,
-        'Iade Edildi' => ShipmentStatus::RETURNED,
-        'Iade' => ShipmentStatus::RETURNED,
-        'Iptal' => ShipmentStatus::CANCELLED,
     ];
+
+    /** Sürat writes these without Turkish letters. */
+    private const DESCRIPTIONS = [
+        'Alici Subede' => 'Alıcı Şubede',
+    ];
+
+    /** @var array<string, string>|null */
+    private ?array $row = null;
+
+    public function __construct(
+        RequestInterface $request,
+        mixed $data,
+        private readonly mixed $lastMovement = null,
+    ) {
+        parent::__construct($request, $data);
+    }
 
     public function isSuccessful(): bool
     {
-        $result = $this->getResultString();
-
-        if ($result === null || $result === '') {
-            return false;
-        }
-
-        $json = $this->jsonResult();
-
-        return $json === null || empty($json['IsError']);
+        return $this->value('TakipNo') !== '';
     }
 
     /**
-     * The service answers in JSON ({"IsError", "errorMessage", "Gonderiler"}).
-     * "Kayıt bulunamadı." is no error but a shipment not scanned in yet: no
-     * message, as for the other carriers' "not found".
+     * A booking the branch has not accepted yet is no error: no message, as
+     * for the other carriers' "not found". An unknown code and a wrong
+     * password get the same "Kayıt bulunamadı.", and since a booking is always
+     * known, that nearly always means the password.
      */
     public function getMessage(): ?string
     {
-        $json = $this->jsonResult();
+        $message = $this->value('Mesaj');
 
-        if ($json === null) {
-            return $this->getResultString();
+        if ($message === '' || str_contains($message, 'kargo kabul bekleniyor')) {
+            return null;
         }
 
-        $message = trim((string) ($json['errorMessage'] ?? ''));
-
-        if ($message === '' || str_contains(mb_strtolower($message), 'bulunamad')) {
-            return null;
+        if (str_contains($message, 'Kayıt bulunamadı')) {
+            return 'Kayıt bulunamadı. Web servis şifrenizi kontrol ediniz.';
         }
 
         return $message;
-    }
-
-    /**
-     * @return array<string, mixed>|null
-     */
-    private function jsonResult(): ?array
-    {
-        $result = trim((string) $this->getResultString());
-
-        if ($result === '' || $result[0] !== '{') {
-            return null;
-        }
-
-        $decoded = json_decode($result, true);
-
-        return is_array($decoded) ? $decoded : null;
     }
 
     public function getCode(): ?string
@@ -88,65 +76,45 @@ class GetTrackingStatusResponse extends AbstractResponse implements TrackingResp
         return null;
     }
 
+    /**
+     * Sürat's own number, the one its site and branches know.
+     */
+    public function getCarrierTrackingCode(): ?string
+    {
+        return $this->value('TakipNo') ?: null;
+    }
+
     public function getTrackingInfo(): TrackingInfo
     {
-        $result = $this->getResultString();
-        $events = [];
-        $status = ShipmentStatus::UNKNOWN;
-        $trackingNumber = '';
-
         $request = $this->getRequest();
-        if (method_exists($request, 'getTrackingNumber')) {
-            $trackingNumber = $request->getTrackingNumber() ?? '';
+        $trackingNumber = method_exists($request, 'getTrackingNumber') ? (string) $request->getTrackingNumber() : '';
+
+        if (!$this->isSuccessful()) {
+            return new TrackingInfo(trackingNumber: $trackingNumber, status: ShipmentStatus::UNKNOWN, carrier: 'Sürat Kargo');
         }
 
-        if ($this->jsonResult() !== null) {
-            $events = $this->jsonEvents($this->jsonResult());
-            $result = null;
+        $events = [];
+        $acceptedAt = self::date($this->value('FaturaTarihi'));
 
-            if ($events !== []) {
-                $status = end($events)->status;
-            }
+        if ($acceptedAt !== null) {
+            $events[] = new TrackingEvent(
+                status: ShipmentStatus::PICKED_UP,
+                description: 'Kargo Kabul',
+                occurredAt: $acceptedAt,
+                location: $this->value('GonderenSube') ?: null,
+            );
         }
 
-        if ($result !== null && $result !== '') {
-            $lines = explode("\n", $result);
+        $status = $this->status();
+        $movedAt = $this->movedAt($status) ?? $acceptedAt;
 
-            foreach ($lines as $line) {
-                $line = trim($line);
-                if ($line === '') {
-                    continue;
-                }
-
-                $parts = explode('|', $line);
-                $description = trim($parts[0]);
-                $dateStr = trim($parts[1] ?? '');
-                $location = trim($parts[2] ?? '') ?: null;
-
-                $eventStatus = self::mapStatus($description);
-
-                $dateTime = new \DateTimeImmutable();
-                if ($dateStr !== '') {
-                    try {
-                        $dateTime = new \DateTimeImmutable($dateStr);
-                    } catch (\Exception) {
-                        // Keep default
-                    }
-                }
-
-                $events[] = new TrackingEvent(
-                    status: $eventStatus,
-                    description: $description,
-                    occurredAt: $dateTime,
-                    location: $location,
-                );
-            }
-
-            // Last event determines the overall status
-            if ($events !== []) {
-                $lastEvent = end($events);
-                $status = $lastEvent->status;
-            }
+        if ($movedAt !== null && $this->value('Durum') !== '') {
+            $events[] = new TrackingEvent(
+                status: $status,
+                description: self::DESCRIPTIONS[$this->value('Durum')] ?? $this->value('Durum'),
+                occurredAt: $movedAt,
+                location: $this->lastMovementValue('SonBulunduguYer') ?: null,
+            );
         }
 
         return new TrackingInfo(
@@ -154,94 +122,105 @@ class GetTrackingStatusResponse extends AbstractResponse implements TrackingResp
             status: $status,
             events: $events,
             carrier: 'Sürat Kargo',
+            signedBy: $status === ShipmentStatus::DELIVERED ? ($this->value('TeslimAlan') ?: null) : null,
         );
     }
 
     /**
-     * Movements out of the JSON answer. Its success shape is not documented:
-     * every object under Gonderiler (and their Hareketler) that carries a
-     * description becomes an event; anything else is left out rather than
-     * shown raw.
-     *
-     * @param  array<string, mixed>  $json
-     * @return list<TrackingEvent>
+     * No returned parcel has been seen yet, so one marked as a return is left
+     * unknown: "Teslim Edildi" may then mean delivered back to the sender.
      */
-    private function jsonEvents(array $json): array
+    private function status(): ShipmentStatus
     {
-        $events = [];
-        $rows = [];
-
-        foreach ((array) ($json['Gonderiler'] ?? []) as $shipment) {
-            if (!is_array($shipment)) {
-                continue;
-            }
-
-            $movements = $shipment['Hareketler'] ?? $shipment['KargoHareketleri'] ?? null;
-            array_push($rows, ...(is_array($movements) ? array_values(array_filter($movements, 'is_array')) : [$shipment]));
+        if (!in_array($this->value('IadeDurum'), ['', 'Hayır'], true)) {
+            return ShipmentStatus::UNKNOWN;
         }
 
-        foreach ($rows as $row) {
-            $description = trim((string) ($row['HareketAciklama'] ?? $row['Aciklama'] ?? $row['IslemAdi'] ?? $row['Durum'] ?? $row['KargoDurumu'] ?? ''));
-
-            if ($description === '') {
-                continue;
-            }
-
-            $dateStr = trim((string) ($row['IslemTarihi'] ?? $row['HareketTarihi'] ?? $row['Tarih'] ?? ''));
-            $occurredAt = new \DateTimeImmutable();
-
-            if ($dateStr !== '') {
-                try {
-                    $occurredAt = new \DateTimeImmutable($dateStr);
-                } catch (\Exception) {
-                    // Keep default
-                }
-            }
-
-            $location = trim((string) ($row['Birim'] ?? $row['Sube'] ?? $row['IslemYeri'] ?? '')) ?: null;
-
-            $events[] = new TrackingEvent(
-                status: self::mapStatus($description),
-                description: $description,
-                occurredAt: $occurredAt,
-                location: $location,
-            );
-        }
-
-        return $events;
+        return self::STATUS_MAP[$this->value('Durum')] ?? ShipmentStatus::UNKNOWN;
     }
 
-    public static function mapStatus(string $statusText): ShipmentStatus
+    /**
+     * The delivery date has no time. It takes the last movement's when that is
+     * the same day, else the end of the day, so that it never sorts before an
+     * earlier scan of that day.
+     */
+    private function movedAt(ShipmentStatus $status): ?\DateTimeImmutable
     {
-        // Try exact match first
-        if (isset(self::STATUS_MAP[$statusText])) {
-            return self::STATUS_MAP[$statusText];
+        $lastMovement = self::date($this->lastMovementValue('SonHareketTarihi'));
+
+        if ($status !== ShipmentStatus::DELIVERED) {
+            return $lastMovement;
         }
 
-        // Try partial match (keyword contained in status text)
-        foreach (self::STATUS_MAP as $keyword => $shipmentStatus) {
-            if (str_contains($statusText, $keyword)) {
-                return $shipmentStatus;
-            }
+        $deliveredOn = self::date($this->value('TeslimTarihi'));
+
+        if ($deliveredOn === null || $deliveredOn->format('Y-m-d') === $lastMovement?->format('Y-m-d')) {
+            return $lastMovement;
         }
 
-        return ShipmentStatus::UNKNOWN;
+        return $deliveredOn->setTime(23, 59);
     }
 
-    private function getResultString(): ?string
+    private function lastMovementValue(string $key): string
     {
-        $data = $this->data;
+        $details = $this->lastMovement->WebSiparisKodundanKargoTeslimatBilgisiResult->TeslimatBilgisi ?? null;
+        $value = $details->{$key} ?? null;
 
-        if (!is_object($data)) {
+        return is_scalar($value) ? trim((string) $value) : '';
+    }
+
+    private function value(string $key): string
+    {
+        return $this->row()[$key] ?? '';
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    private function row(): array
+    {
+        if ($this->row !== null) {
+            return $this->row;
+        }
+
+        $this->row = [];
+
+        $xml = $this->data->WebSiparisKoduResult->any ?? null;
+        $xml = is_array($xml) ? end($xml) : $xml;
+
+        if (!is_string($xml) || $xml === '') {
+            return $this->row;
+        }
+
+        $previous = libxml_use_internal_errors(true);
+        $document = simplexml_load_string($xml, options: LIBXML_NONET);
+        libxml_clear_errors();
+        libxml_use_internal_errors($previous);
+
+        $rows = $document === false ? [] : $document->xpath('//*[local-name()="Table" or local-name()="Table1"]');
+
+        foreach (($rows ?: [])[0] ?? [] as $name => $value) {
+            $this->row[(string) $name] = trim((string) $value);
+        }
+
+        return $this->row;
+    }
+
+    /**
+     * "11.12.2026" or ISO; .NET writes year 1 for a date it does not have.
+     */
+    private static function date(string $value): ?\DateTimeImmutable
+    {
+        if ($value === '') {
             return null;
         }
 
-        if (isset($data->KargoTakipHareketDetayliV2Result)) {
-            $result = $data->KargoTakipHareketDetayliV2Result;
-
-            return is_string($result) ? $result : null;
+        try {
+            $date = \DateTimeImmutable::createFromFormat('!d.m.Y', $value) ?: new \DateTimeImmutable($value);
+        } catch (\Exception) {
+            return null;
         }
 
-        return null;
+        return (int) $date->format('Y') > 1 ? $date : null;
     }
 }

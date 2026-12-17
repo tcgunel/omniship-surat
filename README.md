@@ -92,7 +92,7 @@ $response = $carrier->getTrackingStatus([
 
 if ($response->isSuccessful()) {
     $info = $response->getTrackingInfo();
-    echo $info->trackingNumber;
+    echo $response->getCarrierTrackingCode(); // TakipNo, Sürat's own number
     echo $info->status->value;           // DELIVERED, IN_TRANSIT, etc.
 
     foreach ($info->events as $event) {
@@ -158,7 +158,7 @@ Surat Kargo uses **three credentials** (unlike most Turkish carriers):
 | Operation | SOAP Method | Description |
 |-----------|-------------|-------------|
 | Create Shipment | `GonderiyiKargoyaGonderYeniSiparisBarkodOlustur` | Returns structured response with barcode |
-| Track Shipment | `KargoTakipHareketDetayliV2` | Detailed tracking by WebSiparisKodu |
+| Track Shipment | `WebSiparisKodu` + `WebSiparisKodundanKargoTeslimatBilgisi` | Number and status, then the last movement's time and place |
 | Cancel Shipment | `GonderiGeriCek` | Cancel with reason (IptalNeden) |
 
 ### Alternative Methods Available
@@ -167,10 +167,9 @@ Surat Kargo uses **three credentials** (unlike most Turkish carriers):
 |--------|-------------|
 | `GonderiyiKargoyaGonder` | Legacy create (returns "Tamam" string, no barcode) |
 | `GonderiyiKargoyaGonderYeni` | Newer create (returns string, no barcode) |
-| `WebSiparisKodu` | Track by order code (returns DataSet) |
+| `KargoTakipHareketDetayliV2` | Full history; only for accounts Sürat grants it to ("Bu metodu kullanma yetkiniz bulunmamaktadır.") |
 | `TakipNo` | Track by Surat's barcode number (returns DataSet) |
 | `GonderiSil` | Delete shipment (different auth: cariKodu + WebPassword) |
-| `WebSiparisKodundanKargoTeslimatBilgisi` | Delivery info (returns TeslimatBilgisiSonuc) |
 
 ## Gonderi Fields
 
@@ -198,6 +197,8 @@ Surat Kargo uses **three credentials** (unlike most Turkish carriers):
 - The unified service at `webservices.suratkargo.com.tr` contains both shipment creation and tracking methods. Legacy separate endpoints may return 404.
 - `OzelKargoTakipNo` (custom tracking number) set during creation becomes the `WebSiparisKodu` used for tracking queries.
 - `TakipNo` in tracking responses is Surat Kargo's internal barcode number (14 digits).
+- The booking stays "kargo kabul bekleniyor" until the branch scans its barcode. A parcel the branch types in by hand never gets the `WebSiparisKodu` and cannot be tracked by it.
+- The portal shows `webSifre` only as a hash. Set a new one there to learn it.
 - Address is a **single field** (`AliciAdresi`), not structured. `Il` (city) and `Ilce` (district) are separate required fields.
 - Cancel requires `IptalNeden` (cancellation reason) — it is mandatory.
 - The `EkHizmetler` field accepts comma-separated service names: `GondericiyeSms`, `TelefonIhbar`, `AliciyaSms`, `AdrestenAlim`.
