@@ -4,8 +4,11 @@ declare(strict_types=1);
 
 namespace Omniship\Surat;
 
+use Http\Discovery\Psr17FactoryDiscovery;
+use Http\Discovery\Psr18ClientDiscovery;
 use Omniship\Common\AbstractSoapCarrier;
 use Omniship\Common\Message\RequestInterface;
+use Psr\Http\Client\ClientInterface;
 use Omniship\Surat\Message\CancelShipmentRequest;
 use Omniship\Surat\Message\CreateShipmentRequest;
 use Omniship\Surat\Message\GetTrackingStatusRequest;
@@ -14,6 +17,9 @@ class Carrier extends AbstractSoapCarrier
 {
     private const WSDL_PRODUCTION = 'https://webservices.suratkargo.com.tr/services.asmx?WSDL';
     private const WSDL_TEST = 'https://prova.suratkargo.com.tr/services.asmx?WSDL';
+
+    /** For the REST methods (GonderiSil); discovered when not set. */
+    private ?ClientInterface $httpClient = null;
 
     public function getName(): string
     {
@@ -100,11 +106,27 @@ class Carrier extends AbstractSoapCarrier
         return $this->createRequest(GetTrackingStatusRequest::class, $options);
     }
 
+    public function setHttpClient(ClientInterface $httpClient): static
+    {
+        $this->httpClient = $httpClient;
+
+        return $this;
+    }
+
     /**
+     * Deletes a shipment that has no waybill yet (REST GonderiSil), by the
+     * WebSiparisKodu given at creation as trackingNumber.
+     *
      * @param array<string, mixed> $options
      */
     public function cancelShipment(array $options = []): RequestInterface
     {
-        return $this->createRequest(CancelShipmentRequest::class, $options);
+        $request = new CancelShipmentRequest(
+            $this->httpClient ?? Psr18ClientDiscovery::find(),
+            Psr17FactoryDiscovery::findRequestFactory(),
+            Psr17FactoryDiscovery::findStreamFactory(),
+        );
+
+        return $request->initialize(array_replace($this->getParameters(), $options));
     }
 }

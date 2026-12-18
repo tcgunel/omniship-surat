@@ -7,18 +7,17 @@ namespace Omniship\Surat\Message;
 use Omniship\Common\Message\AbstractResponse;
 use Omniship\Common\Message\CancelResponse;
 
+/**
+ * GonderiSil's answer: {"Message": "...", "IsError": bool, "StatusCode": int}.
+ * Success reads "Gönderiniz başarı ile pasif edilmiştir."
+ */
 class CancelShipmentResponse extends AbstractResponse implements CancelResponse
 {
     public function isSuccessful(): bool
     {
-        $result = $this->getResultString();
-
-        if ($result === null || $result === '') {
-            return false;
-        }
-
-        // Error responses typically start with "HATA" or contain error indicators
-        return !str_starts_with($result, 'HATA');
+        return is_array($this->data)
+            && ($this->data['IsError'] ?? true) === false
+            && (int) ($this->data['StatusCode'] ?? 0) === 200;
     }
 
     public function isCancelled(): bool
@@ -28,32 +27,15 @@ class CancelShipmentResponse extends AbstractResponse implements CancelResponse
 
     public function getMessage(): ?string
     {
-        return $this->getResultString();
+        $message = is_array($this->data) ? ($this->data['Message'] ?? null) : null;
+
+        return is_string($message) && $message !== '' ? $message : null;
     }
 
     public function getCode(): ?string
     {
-        return null;
-    }
+        $code = is_array($this->data) ? ($this->data['StatusCode'] ?? null) : null;
 
-    private function getResultString(): ?string
-    {
-        $data = $this->data;
-
-        if (is_string($data)) {
-            return $data !== '' ? $data : null;
-        }
-
-        if (!is_object($data)) {
-            return null;
-        }
-
-        if (isset($data->GonderiGeriCekResult)) {
-            $result = $data->GonderiGeriCekResult;
-
-            return is_string($result) && $result !== '' ? $result : null;
-        }
-
-        return null;
+        return $code === null ? null : (string) $code;
     }
 }

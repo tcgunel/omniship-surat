@@ -105,16 +105,24 @@ if ($response->isSuccessful()) {
 
 ### Cancel Shipment
 
+Deletes a shipment Sürat has not raised a waybill for yet (REST `GonderiSil`), by the
+`WebSiparisKodu` given at creation. Uses the booking login (`kullaniciAdi` is sent as
+`CariKodu`). Sürat refuses once the parcel is invoiced.
+
 ```php
 $response = $carrier->cancelShipment([
-    'trackingNumber' => 'SIPARIS-001',   // OzelKargoTakipNo
-    'cancelReason' => 'Musteri istegi',  // Required: IptalNeden
+    'trackingNumber' => 'SIPARIS-001',   // WebSiparisKodu
 ])->send();
 
-if ($response->isSuccessful() && $response->isCancelled()) {
+if ($response->isCancelled()) {
     echo 'Shipment cancelled';
+} else {
+    echo $response->getMessage();        // e.g. "Kayıt bulunamadı."
 }
 ```
+
+The REST call uses a PSR-18 client found by `php-http/discovery`; pass your own with
+`$carrier->setHttpClient($client)`.
 
 ## API Endpoints
 
@@ -122,6 +130,8 @@ if ($response->isSuccessful() && $response->isCancelled()) {
 |-------------|-----|
 | Production | `https://webservices.suratkargo.com.tr/services.asmx` |
 | Test | `https://prova.suratkargo.com.tr/services.asmx` |
+| Production (REST, cancel) | `https://api01.suratkargo.com.tr/api/GonderiSil` |
+| Test (REST, cancel) | `https://api02.suratkargo.com.tr/api/GonderiSil` |
 
 ### Legacy Endpoints (from PDF docs, for reference)
 

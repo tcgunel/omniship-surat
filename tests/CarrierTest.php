@@ -88,7 +88,7 @@ it('creates a GetTrackingStatusRequest', function () {
 });
 
 it('creates a CancelShipmentRequest', function () {
-    $request = $this->carrier->cancelShipment([
+    $request = $this->carrier->setHttpClient(new \Http\Mock\Client())->cancelShipment([
         'trackingNumber' => 'TEST123',
     ]);
 
